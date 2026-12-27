@@ -1,0 +1,7 @@
+{
+  "siteId": "418e7748-2f10-493e-9910-5baf92b58497",
+  "name": "Abdelrahman Attia — Portfolio",
+  "previewUrl": "https://abdelrahman-attia-portfolio-wd5a2a-preview.freebuff.site",
+  "productionUrl": "https://abdelrahman-attia-portfolio-wd5a2a.freebuff.site",
+  "deployCommand": "npm run build && (sites_deploy portfolio/deploy.json → preview)"
+}
