@@ -21,6 +21,15 @@ type XRFrameLike = {
 
 type ArMode = "off" | "scanning" | "placed" | "camera";
 
+type ViewKey = "orbit" | "core" | "top";
+
+/** Camera presets. The visitor cycles them with the view button. */
+const VIEWS: { key: ViewKey; theta: number; phi: number; zoom: number; en: string; ar: string }[] = [
+  { key: "orbit", theta: 0.75, phi: 1.16, zoom: 1, en: "Full sphere", ar: "الكرة الكاملة" },
+  { key: "core", theta: 0.75, phi: 1.36, zoom: 0.6, en: "Core close-up", ar: "قريب من القلب" },
+  { key: "top", theta: 0, phi: 0.56, zoom: 0.9, en: "Top view", ar: "منظور علوي" },
+];
+
 const MINT = 0x70b5f9;
 const ACCENT = 0x0a66c2;
 const NODE_RADIUS = 2.62;
@@ -119,6 +128,8 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
   const arToggleRef = useRef<() => void>(() => {});
   const resetViewRef = useRef<() => void>(() => {});
   const toggleAutoRotateRef = useRef<() => void>(() => {});
+  const cycleViewRef = useRef<() => void>(() => {});
+  const [view, setView] = useState<ViewKey>("orbit");
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [vrSupported, setVrSupported] = useState(false);
   const [vrActive, setVrActive] = useState(false);
@@ -351,9 +362,20 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     });
 
     // Edges: straight spokes from the core, curved links inside the graph.
+    // Vertex colors fade every edge from its source color to its target color.
     const edgePoints: number[] = [];
-    positions.forEach((position) => {
+    const edgeColors: number[] = [];
+    const pushColor = (hex: number) => {
+      edgeColors.push(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+    };
+    const colorOf = (id: string) => {
+      const node = spatialNodes.find((item) => item.id === id);
+      return groupColors[node?.group ?? "ai"] ?? MINT;
+    };
+    positions.forEach((position, index) => {
       edgePoints.push(0, 0, 0, position.x, position.y, position.z);
+      pushColor(ACCENT);
+      pushColor(colorOf(spatialNodes[index].id));
     });
     spatialLinks.forEach(([from, to]) => {
       const a = nodeIndex.get(from);
@@ -364,16 +386,21 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       const mid = start.clone().add(end).multiplyScalar(0.5);
       const bow = mid.clone().normalize().multiplyScalar(start.distanceTo(end) * 0.18 + 0.35);
       const points = new THREE.QuadraticBezierCurve3(start, mid.add(bow), end).getPoints(lowPower ? 8 : 14);
+      const fromColor = colorOf(from);
+      const toColor = colorOf(to);
       for (let i = 0; i < points.length - 1; i += 1) {
         edgePoints.push(points[i].x, points[i].y, points[i].z, points[i + 1].x, points[i + 1].y, points[i + 1].z);
+        pushColor(fromColor);
+        pushColor(toColor);
       }
     });
     const edgeGeometry = new THREE.BufferGeometry();
     edgeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(edgePoints, 3));
+    edgeGeometry.setAttribute("color", new THREE.Float32BufferAttribute(edgeColors, 3));
     const edgeMaterial = new THREE.LineBasicMaterial({
-      color: 0x4c8dd0,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.44,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -406,12 +433,32 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     disposables.push(dustGeometry, dustMaterial);
 
     // Orbit state.
-    const orbit = { theta: 0.75, phi: 1.16 };
-    const target = { theta: 0.75, phi: 1.16 };
+    let currentView = 0;
+    let baseRadius = 8.2;
+    const orbit = { theta: VIEWS[0].theta, phi: VIEWS[0].phi };
+    const target = { theta: VIEWS[0].theta, phi: VIEWS[0].phi };
     let orbitRadius = 8.2;
-    let homeRadius = 8.2;
+    let targetRadius = 8.2;
     let dragging = false;
     let autoRotate = !reduceMotion;
+
+    const radiusFor = (viewIndex: number) =>
+      Math.min(16, Math.max(4.2, baseRadius * VIEWS[viewIndex].zoom));
+
+    const applyView = (viewIndex: number, instant = false) => {
+      currentView = (viewIndex + VIEWS.length) % VIEWS.length;
+      const preset = VIEWS[currentView];
+      target.theta = preset.theta;
+      target.phi = preset.phi;
+      targetRadius = radiusFor(currentView);
+      if (instant) {
+        orbit.theta = preset.theta;
+        orbit.phi = preset.phi;
+        orbitRadius = targetRadius;
+      }
+      setView(preset.key);
+    };
+    cycleViewRef.current = () => applyView(currentView + 1);
 
     toggleAutoRotateRef.current = () => {
       autoRotate = !autoRotate;
@@ -423,11 +470,12 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       setAutoRotateState(autoRotate);
     };
     resetViewRef.current = () => {
-      target.theta = 0.75;
-      target.phi = 1.16;
-      orbit.theta = 0.75;
-      orbit.phi = 1.16;
-      orbitRadius = homeRadius;
+      const preset = VIEWS[currentView];
+      target.theta = preset.theta;
+      target.phi = preset.phi;
+      orbit.theta = preset.theta;
+      orbit.phi = preset.phi;
+      orbitRadius = targetRadius = radiusFor(currentView);
       spin.rotation.set(0, 0, 0);
     };
     let lastX = 0;
@@ -483,7 +531,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
 
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      orbitRadius = Math.min(16, Math.max(4.5, orbitRadius + event.deltaY * 0.008));
+      targetRadius = Math.min(16, Math.max(4.2, targetRadius + event.deltaY * 0.008));
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -508,8 +556,8 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       const halfFov = THREE.MathUtils.degToRad(camera.fov) / 2;
       const verticalDistance = contentRadius / Math.tan(halfFov);
       const horizontalDistance = contentRadius / (Math.tan(halfFov) * camera.aspect);
-      orbitRadius = Math.min(14, Math.max(6.4, Math.max(verticalDistance, horizontalDistance) * 1.03));
-      homeRadius = orbitRadius;
+      baseRadius = Math.min(14, Math.max(6.4, Math.max(verticalDistance, horizontalDistance) * 1.03));
+      targetRadius = radiusFor(currentView);
 
       // Labels stay legible without crowding a small stage.
       const compact = width < 520;
@@ -730,6 +778,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         if (!dragging && autoRotate) target.theta += delta * 0.16;
         orbit.theta += (target.theta - orbit.theta) * Math.min(1, delta * 6);
         orbit.phi += (target.phi - orbit.phi) * Math.min(1, delta * 6);
+        orbitRadius += (targetRadius - orbitRadius) * Math.min(1, delta * 4);
         const sinPhi = Math.sin(orbit.phi);
         camera.position.set(
           orbitRadius * sinPhi * Math.sin(orbit.theta),
@@ -762,17 +811,20 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       }
 
       const scale = new THREE.Vector3();
-      nodeMeshes.forEach((node) => {
+      const now = performance.now() * 0.001;
+      nodeMeshes.forEach((node, index) => {
         const active = node.id === hoveredId;
-        const goal = active ? 1.85 : 1;
+        // A quiet breathing pulse keeps the graph alive when nothing is hovered.
+        const pulse = reduceMotion ? 0 : Math.sin(now * 1.5 + index * 0.9) * 0.09;
+        const goal = active ? 1.85 : 1 + pulse;
         scale.set(goal, goal, goal);
         node.mesh.scale.lerp(scale, Math.min(1, delta * 9));
         node.halo.scale.lerp(scale, Math.min(1, delta * 7));
         const haloMaterial = node.halo.material as THREE.MeshBasicMaterial;
         haloMaterial.opacity += ((active ? 0.6 : 0.22) - haloMaterial.opacity) * Math.min(1, delta * 8);
         const haloGlow = node.glow.material as THREE.SpriteMaterial;
-        haloGlow.opacity += ((active ? 0.85 : 0.42) - haloGlow.opacity) * Math.min(1, delta * 8);
-        node.glow.scale.setScalar(active ? 1.05 : 0.62);
+        haloGlow.opacity += ((active ? 0.85 : 0.42 + pulse * 0.6) - haloGlow.opacity) * Math.min(1, delta * 8);
+        node.glow.scale.setScalar(active ? 1.05 : 0.62 + pulse * 0.5);
       });
 
       if (autoRotate) {
@@ -866,6 +918,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       arToggleRef.current = () => {};
       resetViewRef.current = () => {};
       toggleAutoRotateRef.current = () => {};
+      cycleViewRef.current = () => {};
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
@@ -942,6 +995,22 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
                 {vrActive ? (lang === "ar" ? "داخل VR" : "In VR") : (lang === "ar" ? "دخول VR" : "Enter VR")}
               </button>
             ) : null}
+
+            <button
+              type="button"
+              onClick={() => cycleViewRef.current()}
+              aria-label={lang === "ar" ? "تغيير المنظور" : "Change perspective"}
+              title={lang === "ar" ? "تغيير المنظور" : "Change perspective"}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/10 bg-[#0B1624]/80 px-2 text-muted backdrop-blur transition-colors duration-200 hover:border-accent/50 hover:text-mint"
+            >
+              <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" strokeLinejoin="round" />
+                <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" strokeLinejoin="round" />
+              </svg>
+              <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] sm:inline">
+                {VIEWS.find((item) => item.key === view)?.[lang === "ar" ? "ar" : "en"]}
+              </span>
+            </button>
 
             {canFullscreen ? (
               <button

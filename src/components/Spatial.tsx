@@ -19,7 +19,7 @@ function prefersLiteMode() {
 }
 
 const highlights = (lang: "en" | "ar") => [
-  { Icon: Orbit, title: lang === "ar" ? "دوران الرسم" : "Orbit the graph", copy: lang === "ar" ? "اسحب أو مرّر لتدوير المشهد. كل عقدة هي أداة في التقنية." : "Drag or swipe to rotate the scene. Every node is a tool in the stack." },
+  { Icon: Orbit, title: lang === "ar" ? "3 مناظير + دوران حر" : "3 viewpoints + free orbit", copy: lang === "ar" ? "زر المنظور يبدّل بين الكرة الكاملة، لقطة قريبة من القلب، ومنظور علوي. اسحب أو مرّر لتدوير المشهد. كل عقدة هي أداة في التقنية." : "The view button cycles the full sphere, a core close-up and a top view. Drag or swipe to rotate the scene. Every node is a tool in the stack." },
   { Icon: Box, title: lang === "ar" ? "3D حقيقي، WebGL" : "Real 3D, real WebGL", copy: lang === "ar" ? "يُعرض live في المتصفح — لا فيديو، لا صورة ثابتة." : "Rendered live in the browser — no video, no static image." },
   { Icon: Sparkles, title: lang === "ar" ? "اضغط AR، يوجد في غرفتك" : "Tap AR, place it in your room", copy: lang === "ar" ? "اضغط زر AR: وجّه الكاميرا لسطح واضغط لوضع الرسم هناك. يعمل بـ WebXR، ولو مش متاح يستخدم كاميرا الهاتف." : "Press AR: aim at a flat surface and tap to place the graph in the room. It uses WebXR, and falls back to the phone camera when WebXR is missing." },
 ];
