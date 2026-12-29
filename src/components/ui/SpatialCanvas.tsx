@@ -32,6 +32,64 @@ const VIEWS: { key: ViewKey; theta: number; phi: number; zoom: number; en: strin
   { key: "wide", theta: 0.75, phi: 1.16, zoom: 1.22, en: "Wide view", ar: "منظر واسع" },
 ];
 
+type FormKey = "sphere" | "star" | "galaxy" | "helix" | "grid";
+
+/** Shape presets for the whole graph. The visitor reshapes it with the form buttons. */
+const FORMS: { key: FormKey; en: string; ar: string }[] = [
+  { key: "sphere", en: "Sphere", ar: "كرة" },
+  { key: "star", en: "Star", ar: "نجمة" },
+  { key: "galaxy", en: "Galaxy", ar: "مجرة" },
+  { key: "helix", en: "Helix", ar: "حلزون" },
+  { key: "grid", en: "Grid", ar: "شبكة" },
+];
+
+/** Node targets for each overall shape. */
+function formPositions(key: FormKey, count: number): THREE.Vector3[] {
+  const R = NODE_RADIUS;
+  if (key === "sphere") return fibonacciSphere(count, R);
+  const points: THREE.Vector3[] = [];
+  if (key === "star") {
+    for (let i = 0; i < count; i += 1) {
+      if (i === count - 1) {
+        points.push(new THREE.Vector3(0, 0, 0.9));
+        continue;
+      }
+      const angle = Math.PI / 2 + i * (Math.PI / 5);
+      const radius = i % 2 === 0 ? R * 1.08 : R * 0.45;
+      points.push(new THREE.Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, i % 2 === 0 ? 0.35 : -0.35));
+    }
+    return points;
+  }
+  if (key === "galaxy") {
+    for (let i = 0; i < count; i += 1) {
+      const arm = i % 3;
+      const step = Math.floor(i / 3);
+      const t = (step + 0.55) / 3.9;
+      const radius = 0.55 + t * 2.35;
+      const angle = arm * ((Math.PI * 2) / 3) + t * 3.4;
+      points.push(
+        new THREE.Vector3(Math.cos(angle) * radius, (step % 2 === 0 ? 0.3 : -0.3) * (1 - t * 0.4), Math.sin(angle) * radius),
+      );
+    }
+    return points;
+  }
+  if (key === "helix") {
+    for (let i = 0; i < count; i += 1) {
+      const t = count > 1 ? i / (count - 1) : 0.5;
+      const angle = t * Math.PI * 3.2;
+      points.push(new THREE.Vector3(Math.cos(angle) * 1.55, (t - 0.5) * 4.4, Math.sin(angle) * 1.55));
+    }
+    return points;
+  }
+  // grid: a tilted chip-like lattice
+  for (let i = 0; i < count; i += 1) {
+    const col = i % 4;
+    const row = Math.floor(i / 4);
+    points.push(new THREE.Vector3((col - 1.5) * 1.5, (1 - row) * 1.5, (row - 1) * 0.55));
+  }
+  return points;
+}
+
 const MINT = 0x70b5f9;
 const ACCENT = 0x0a66c2;
 const NODE_RADIUS = 2.62;
@@ -131,7 +189,9 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
   const resetViewRef = useRef<() => void>(() => {});
   const toggleAutoRotateRef = useRef<() => void>(() => {});
   const cycleViewRef = useRef<() => void>(() => {});
+  const setFormRef = useRef<(key: FormKey) => void>(() => {});
   const [view, setView] = useState<ViewKey>("orbit");
+  const [form, setForm] = useState<FormKey>("sphere");
   const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [vrSupported, setVrSupported] = useState(false);
   const [vrActive, setVrActive] = useState(false);
@@ -290,7 +350,8 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     });
 
     // Node positions + labels.
-    const positions = fibonacciSphere(spatialNodes.length, NODE_RADIUS);
+    const positions = formPositions("sphere", spatialNodes.length);
+    const targets = positions.map((point) => point.clone());
     const nodeIndex = new Map(spatialNodes.map((node, index) => [node.id, index]));
 
     // Each family gets its own shape: diamond = AI, cube = backend, tetrahedron = automation.
@@ -302,7 +363,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     Object.values(nodeShapes).forEach(({ node, halo }) => disposables.push(node, halo));
     const shapeFor = (group: string) => nodeShapes[group] ?? nodeShapes.ai;
 
-    const labels: { id: string; sprite: THREE.Sprite; baseWidth: number; baseHeight: number; allowed: boolean }[] = [];
+    const labels: { id: string; index: number; sprite: THREE.Sprite; baseWidth: number; baseHeight: number; allowed: boolean }[] = [];
     // Narrow stages only carry the labels that explain the graph best.
     const coreLabels = new Set(["agents", "rag", "python", "n8n", "postgres", "telegram"]);
 
@@ -361,6 +422,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         spin.add(label.sprite);
         labels.push({
           id: node.id,
+          index,
           sprite: label.sprite,
           baseWidth: label.sprite.scale.x,
           baseHeight: label.sprite.scale.y,
@@ -372,39 +434,36 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
 
     // Edges: straight spokes from the core, curved links inside the graph.
     // Vertex colors fade every edge from its source color to its target color.
-    const edgePoints: number[] = [];
-    const edgeColors: number[] = [];
-    const pushColor = (hex: number) => {
-      edgeColors.push(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
-    };
     const colorOf = (id: string) => {
       const node = spatialNodes.find((item) => item.id === id);
       return groupColors[node?.group ?? "ai"] ?? MINT;
     };
-    positions.forEach((position, index) => {
-      edgePoints.push(0, 0, 0, position.x, position.y, position.z);
+    const linkPairs = spatialLinks
+      .map(([from, to]) => [nodeIndex.get(from), nodeIndex.get(to)] as const)
+      .filter((pair): pair is readonly [number, number] => pair[0] !== undefined && pair[1] !== undefined);
+    const segments = lowPower ? 8 : 14;
+    const edgeColors: number[] = [];
+    const pushColor = (hex: number) => {
+      edgeColors.push(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+    };
+    spatialNodes.forEach((node) => {
       pushColor(ACCENT);
-      pushColor(colorOf(spatialNodes[index].id));
+      pushColor(colorOf(node.id));
     });
     spatialLinks.forEach(([from, to]) => {
       const a = nodeIndex.get(from);
       const b = nodeIndex.get(to);
       if (a === undefined || b === undefined) return;
-      const start = positions[a];
-      const end = positions[b];
-      const mid = start.clone().add(end).multiplyScalar(0.5);
-      const bow = mid.clone().normalize().multiplyScalar(start.distanceTo(end) * 0.18 + 0.35);
-      const points = new THREE.QuadraticBezierCurve3(start, mid.add(bow), end).getPoints(lowPower ? 8 : 14);
-      const fromColor = colorOf(from);
-      const toColor = colorOf(to);
-      for (let i = 0; i < points.length - 1; i += 1) {
-        edgePoints.push(points[i].x, points[i].y, points[i].z, points[i + 1].x, points[i + 1].y, points[i + 1].z);
-        pushColor(fromColor);
-        pushColor(toColor);
+      for (let i = 0; i < segments; i += 1) {
+        pushColor(colorOf(from));
+        pushColor(colorOf(to));
       }
     });
+    const edgePositions = new Float32Array((spatialNodes.length * 2 + linkPairs.length * segments * 2) * 3);
+    const edgePositionAttr = new THREE.BufferAttribute(edgePositions, 3);
+    edgePositionAttr.setUsage(THREE.DynamicDrawUsage);
     const edgeGeometry = new THREE.BufferGeometry();
-    edgeGeometry.setAttribute("position", new THREE.Float32BufferAttribute(edgePoints, 3));
+    edgeGeometry.setAttribute("position", edgePositionAttr);
     edgeGeometry.setAttribute("color", new THREE.Float32BufferAttribute(edgeColors, 3));
     const edgeMaterial = new THREE.LineBasicMaterial({
       vertexColors: true,
@@ -413,8 +472,54 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    spin.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));
+    const edgeLines = new THREE.LineSegments(edgeGeometry, edgeMaterial);
+    edgeLines.frustumCulled = false;
+    spin.add(edgeLines);
     disposables.push(edgeGeometry, edgeMaterial);
+
+    const edgeCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3());
+    const edgeMid = new THREE.Vector3();
+    const edgeBow = new THREE.Vector3();
+    const edgePoint = new THREE.Vector3();
+    // Rebuild the edge vertices from the current node positions (when the form changes).
+    const updateEdges = () => {
+      let offset = 0;
+      const write = (x: number, y: number, z: number) => {
+        edgePositions[offset] = x;
+        edgePositions[offset + 1] = y;
+        edgePositions[offset + 2] = z;
+        offset += 3;
+      };
+      positions.forEach((position) => {
+        write(0, 0, 0);
+        write(position.x, position.y, position.z);
+      });
+      linkPairs.forEach(([a, b]) => {
+        const start = positions[a];
+        const end = positions[b];
+        edgeMid.copy(start).add(end).multiplyScalar(0.5);
+        edgeBow.copy(edgeMid);
+        if (edgeBow.lengthSq() < 1e-6) edgeBow.set(0, 1, 0);
+        edgeBow.normalize().multiplyScalar(start.distanceTo(end) * 0.18 + 0.35);
+        edgeMid.add(edgeBow);
+        edgeCurve.v0.copy(start);
+        edgeCurve.v1.copy(edgeMid);
+        edgeCurve.v2.copy(end);
+        let prevX = start.x;
+        let prevY = start.y;
+        let prevZ = start.z;
+        for (let i = 1; i <= segments; i += 1) {
+          edgeCurve.getPoint(i / segments, edgePoint);
+          write(prevX, prevY, prevZ);
+          write(edgePoint.x, edgePoint.y, edgePoint.z);
+          prevX = edgePoint.x;
+          prevY = edgePoint.y;
+          prevZ = edgePoint.z;
+        }
+      });
+      edgePositionAttr.needsUpdate = true;
+    };
+    updateEdges();
 
     // Ambient dust.
     const dustCount = lowPower ? 220 : window.innerWidth < 520 ? 380 : 620;
@@ -500,6 +605,11 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       setView(preset.key);
     };
     cycleViewRef.current = () => applyView(currentView + 1);
+    setFormRef.current = (key: FormKey) => {
+      const next = formPositions(key, spatialNodes.length);
+      targets.forEach((target, index) => target.copy(next[index]));
+      setForm(key);
+    };
 
     toggleAutoRotateRef.current = () => {
       autoRotate = !autoRotate;
@@ -853,6 +963,27 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         setHovered(null);
       }
 
+      // Reshape: nodes glide to the selected form and the links follow them.
+      let moved = false;
+      positions.forEach((position, index) => {
+        const goal = targets[index];
+        if (position.distanceToSquared(goal) > 1e-7) {
+          position.lerp(goal, Math.min(1, delta * 3.4));
+          moved = true;
+        }
+        const node = nodeMeshes[index];
+        node.mesh.position.copy(position);
+        node.halo.position.copy(position);
+        node.glow.position.copy(position);
+      });
+      if (moved) {
+        labels.forEach((label) => {
+          label.sprite.position.copy(positions[label.index]).multiplyScalar(1.18);
+          label.sprite.position.y += 0.2;
+        });
+        updateEdges();
+      }
+
       const scale = new THREE.Vector3();
       const now = performance.now() * 0.001;
       nodeMeshes.forEach((node, index) => {
@@ -985,6 +1116,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       resetViewRef.current = () => {};
       toggleAutoRotateRef.current = () => {};
       cycleViewRef.current = () => {};
+      setFormRef.current = () => {};
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
@@ -1120,6 +1252,28 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         </div>
 
         <div className="absolute inset-x-3 bottom-3 sm:inset-x-4 sm:bottom-4">
+          {arMode === "off" ? (
+            <div className="pointer-events-auto mb-2 flex flex-wrap items-center gap-1">
+              <span className="me-1 font-mono text-[9px] uppercase tracking-[0.16em] text-muted/60 sm:text-[10px]">
+                {lang === "ar" ? "شكل الرسم" : "Shape"}
+              </span>
+              {FORMS.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setFormRef.current(item.key)}
+                  aria-pressed={form === item.key}
+                  className={`rounded-md border px-2 py-1 font-mono text-[9px] uppercase tracking-[0.12em] backdrop-blur transition-colors duration-200 sm:text-[10px] ${
+                    form === item.key
+                      ? "border-mint/60 bg-mint/20 text-ink"
+                      : "border-white/10 bg-[#0B1624]/80 text-muted hover:border-accent/50 hover:text-mint"
+                  }`}
+                >
+                  {item[lang === "ar" ? "ar" : "en"]}
+                </button>
+              ))}
+            </div>
+          ) : null}
           {arMode === "camera" ? (
             <div className="pointer-events-auto flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <p className="rounded-md bg-[#0B1624]/90 px-2.5 py-1.5 text-[12px] leading-snug text-ink/90 backdrop-blur sm:max-w-[70%] sm:text-[12.5px]">

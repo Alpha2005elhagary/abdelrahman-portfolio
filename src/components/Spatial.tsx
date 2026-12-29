@@ -20,7 +20,7 @@ function prefersLiteMode() {
 
 const highlights = (lang: "en" | "ar") => [
   { Icon: Orbit, title: lang === "ar" ? "5 مناظير + دوران حر" : "5 viewpoints + free orbit", copy: lang === "ar" ? "زر المنظور يبدّل بين الكرة الكاملة، لقطة قريبة من القلب، منظور علوي، منظر منخفض ومنظر واسع. اسحب أو مرّر للدوران والتقريب. كل عقدة هي أداة في التقنية." : "The view button cycles the full sphere, a core close-up, a top view, a low angle and a wide view. Drag or scroll to rotate and zoom. Every node is a tool in the stack." },
-  { Icon: Box, title: lang === "ar" ? "لكل مجموعة شكلها" : "A shape for each family", copy: lang === "ar" ? "معيّن للذكاء الاصطناعي، مكعب للباك-إند، ورباعي أوجه للأتمتة. وأشكال إطارية تطفو حول الرسم." : "Diamonds for AI, cubes for backend, tetrahedrons for automation. Wireframe shapes float around the graph." },
+  { Icon: Box, title: lang === "ar" ? "شكّل الرسم كما تريد" : "Reshape the whole graph", copy: lang === "ar" ? "اختر كرة، نجمة، مجرة، حلزون أو شبكة — العُقد والروابط تتحرك للشكل الجديد. ولكل مجموعة شكلها: معيّن للذكاء الاصطناعي، مكعب للباك-إند، ورباعي أوجه للأتمتة." : "Pick sphere, star, galaxy, helix or grid — nodes and links move into the new shape. Each family keeps its own shape: diamonds for AI, cubes for backend, tetrahedrons for automation." },
   { Icon: Sparkles, title: lang === "ar" ? "اضغط AR، يوجد في غرفتك" : "Tap AR, place it in your room", copy: lang === "ar" ? "اضغط زر AR: وجّه الكاميرا لسطح واضغط لوضع الرسم هناك. يعمل بـ WebXR، ولو مش متاح يستخدم كاميرا الهاتف." : "Press AR: aim at a flat surface and tap to place the graph in the room. It uses WebXR, and falls back to the phone camera when WebXR is missing." },
 ];
 
