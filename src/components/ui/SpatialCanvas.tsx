@@ -21,13 +21,15 @@ type XRFrameLike = {
 
 type ArMode = "off" | "scanning" | "placed" | "camera";
 
-type ViewKey = "orbit" | "core" | "top";
+type ViewKey = "orbit" | "core" | "top" | "low" | "wide";
 
 /** Camera presets. The visitor cycles them with the view button. */
 const VIEWS: { key: ViewKey; theta: number; phi: number; zoom: number; en: string; ar: string }[] = [
   { key: "orbit", theta: 0.75, phi: 1.16, zoom: 1, en: "Full sphere", ar: "الكرة الكاملة" },
   { key: "core", theta: 0.75, phi: 1.36, zoom: 0.6, en: "Core close-up", ar: "قريب من القلب" },
   { key: "top", theta: 0, phi: 0.56, zoom: 0.9, en: "Top view", ar: "منظور علوي" },
+  { key: "low", theta: 2.2, phi: 1.95, zoom: 0.72, en: "Low angle", ar: "منظر منخفض" },
+  { key: "wide", theta: 0.75, phi: 1.16, zoom: 1.22, en: "Wide view", ar: "منظر واسع" },
 ];
 
 const MINT = 0x70b5f9;
@@ -291,11 +293,16 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     const positions = fibonacciSphere(spatialNodes.length, NODE_RADIUS);
     const nodeIndex = new Map(spatialNodes.map((node, index) => [node.id, index]));
 
-    const nodeGeometry = new THREE.OctahedronGeometry(0.095, 0);
-    const haloGeometry = new THREE.OctahedronGeometry(0.2, 0);
-    disposables.push(nodeGeometry, haloGeometry);
+    // Each family gets its own shape: diamond = AI, cube = backend, tetrahedron = automation.
+    const nodeShapes: Record<string, { node: THREE.BufferGeometry; halo: THREE.BufferGeometry }> = {
+      ai: { node: new THREE.OctahedronGeometry(0.11, 0), halo: new THREE.OctahedronGeometry(0.22, 0) },
+      backend: { node: new THREE.BoxGeometry(0.17, 0.17, 0.17), halo: new THREE.BoxGeometry(0.3, 0.3, 0.3) },
+      automation: { node: new THREE.TetrahedronGeometry(0.14, 0), halo: new THREE.TetrahedronGeometry(0.26, 0) },
+    };
+    Object.values(nodeShapes).forEach(({ node, halo }) => disposables.push(node, halo));
+    const shapeFor = (group: string) => nodeShapes[group] ?? nodeShapes.ai;
 
-    const labels: { id: string; sprite: THREE.Sprite; baseWidth: number; baseHeight: number }[] = [];
+    const labels: { id: string; sprite: THREE.Sprite; baseWidth: number; baseHeight: number; allowed: boolean }[] = [];
     // Narrow stages only carry the labels that explain the graph best.
     const coreLabels = new Set(["agents", "rag", "python", "n8n", "postgres", "telegram"]);
 
@@ -316,12 +323,13 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
 
     spatialNodes.forEach((node, index) => {
       const color = groupColors[node.group] ?? MINT;
-      const mesh = new THREE.Mesh(nodeGeometry, nodeMaterials.get(node.group) ?? nodeMaterials.get("ai")!);
+      const shape = shapeFor(node.group);
+      const mesh = new THREE.Mesh(shape.node, nodeMaterials.get(node.group) ?? nodeMaterials.get("ai")!);
       mesh.position.copy(positions[index]);
       spin.add(mesh);
 
       const haloMaterial = new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.22 });
-      const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+      const halo = new THREE.Mesh(shape.halo, haloMaterial);
       halo.position.copy(positions[index]);
       spin.add(halo);
       disposables.push(haloMaterial);
@@ -356,6 +364,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
           sprite: label.sprite,
           baseWidth: label.sprite.scale.x,
           baseHeight: label.sprite.scale.y,
+          allowed: true,
         });
         disposables.push(label.texture, label.material);
       }
@@ -431,6 +440,38 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     const dust = new THREE.Points(dustGeometry, dustMaterial);
     spin.add(dust);
     disposables.push(dustGeometry, dustMaterial);
+
+    // Floating wireframe shapes around the graph, for variety.
+    const decorGroup = new THREE.Group();
+    world.add(decorGroup);
+    const decorColors = [MINT, 0x4e9be8, 0xa6d4ff, ACCENT, MINT];
+    const decorSpecs: { geometry: THREE.BufferGeometry; radius: number; theta: number; phi: number; speed: number; phase: number; opacity: number }[] = [
+      { geometry: new THREE.DodecahedronGeometry(0.34, 0), radius: 4.15, theta: 0.4, phi: 1.0, speed: 0.14, phase: 0, opacity: 0.2 },
+      { geometry: new THREE.IcosahedronGeometry(0.3, 0), radius: 4.5, theta: 2.1, phi: 1.7, speed: -0.12, phase: 1.3, opacity: 0.18 },
+      { geometry: new THREE.TorusKnotGeometry(0.2, 0.055, lowPower ? 32 : 48, lowPower ? 4 : 6, 2, 3), radius: 4.3, theta: 3.6, phi: 1.15, speed: 0.16, phase: 2.6, opacity: 0.22 },
+      { geometry: new THREE.ConeGeometry(0.2, 0.42, 6, 1), radius: 4.75, theta: 4.9, phi: 1.5, speed: 0.18, phase: 3.9, opacity: 0.18 },
+      { geometry: new THREE.TorusGeometry(0.26, 0.07, 6, lowPower ? 16 : 22), radius: 4.45, theta: 5.8, phi: 0.85, speed: -0.15, phase: 5.0, opacity: 0.2 },
+    ];
+    const decorItems: { mesh: THREE.Mesh; baseY: number; phase: number; speed: number }[] = [];
+    decorSpecs.slice(0, lowPower ? 3 : decorSpecs.length).forEach((spec, index) => {
+      const material = new THREE.MeshBasicMaterial({
+        color: decorColors[index % decorColors.length],
+        wireframe: true,
+        transparent: true,
+        opacity: spec.opacity,
+      });
+      const mesh = new THREE.Mesh(spec.geometry, material);
+      const sinPhi = Math.sin(spec.phi);
+      mesh.position.set(
+        spec.radius * sinPhi * Math.sin(spec.theta),
+        spec.radius * Math.cos(spec.phi),
+        spec.radius * sinPhi * Math.cos(spec.theta),
+      );
+      mesh.rotation.set(spec.theta, spec.phi, 0);
+      decorGroup.add(mesh);
+      decorItems.push({ mesh, baseY: mesh.position.y, phase: spec.phase, speed: spec.speed });
+      disposables.push(spec.geometry, material);
+    });
 
     // Orbit state.
     let currentView = 0;
@@ -562,9 +603,10 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
       // Labels stay legible without crowding a small stage.
       const compact = width < 520;
       const labelScale = compact ? 0.9 : 1;
-      labels.forEach(({ id, sprite, baseWidth, baseHeight }) => {
-        sprite.visible = !compact || coreLabels.has(id);
-        sprite.scale.set(baseWidth * labelScale, baseHeight * labelScale, 1);
+      labels.forEach((label) => {
+        label.allowed = !compact || coreLabels.has(label.id);
+        label.sprite.visible = label.allowed;
+        label.sprite.scale.set(label.baseWidth * labelScale, label.baseHeight * labelScale, 1);
       });
     };
     resize();
@@ -583,6 +625,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
     intersectionObserver.observe(stage);
 
     const clock = new THREE.Clock();
+    const labelPos = new THREE.Vector3();
     let firstFrame = true;
     let intro = reduceMotion ? 1 : 0;
 
@@ -825,7 +868,23 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         const haloGlow = node.glow.material as THREE.SpriteMaterial;
         haloGlow.opacity += ((active ? 0.85 : 0.42 + pulse * 0.6) - haloGlow.opacity) * Math.min(1, delta * 8);
         node.glow.scale.setScalar(active ? 1.05 : 0.62 + pulse * 0.5);
+        if (!reduceMotion) {
+          // Slow self-spin shows off each family's shape.
+          node.mesh.rotation.y += delta * 0.35;
+          node.mesh.rotation.x += delta * 0.18;
+          node.halo.rotation.y -= delta * 0.5;
+          node.halo.rotation.x += delta * 0.25;
+        }
       });
+
+      if (!reduceMotion && decorItems.length > 0) {
+        const time = performance.now() * 0.001;
+        decorItems.forEach((item) => {
+          item.mesh.rotation.x += delta * item.speed;
+          item.mesh.rotation.y += delta * item.speed * 0.7;
+          item.mesh.position.y = item.baseY + Math.sin(time * 0.5 + item.phase) * 0.18;
+        });
+      }
 
       if (autoRotate) {
         spin.rotation.y += delta * 0.075;
@@ -844,6 +903,13 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         reticle.visible = Boolean(pose);
         if (pose) reticle.matrix.fromArray(pose.transform.matrix);
       }
+
+      // Hide any label that would be cut by the stage edge (zoomed-in views).
+      labels.forEach((label) => {
+        label.sprite.getWorldPosition(labelPos).project(camera);
+        const inBounds = Math.abs(labelPos.x) < 0.93 && Math.abs(labelPos.y) < 0.88 && labelPos.z < 1;
+        label.sprite.visible = label.allowed && inBounds;
+      });
 
       renderer.render(scene, camera);
 
@@ -939,6 +1005,7 @@ export default function SpatialCanvas({ lowPower = false }: { lowPower?: boolean
         (reticle.material as THREE.Material).dispose();
         reticle = null;
       }
+      world.remove(decorGroup);
       disposables.forEach((item) => item.dispose());
       renderer.dispose();
       if (canvas.parentNode === stage) stage.removeChild(canvas);
